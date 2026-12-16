@@ -1,0 +1,47 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 240 6% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 6% 11%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 6% 11%;
+    --primary: 8 80% 54%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 30 14% 95%;
+    --secondary-foreground: 240 6% 11%;
+    --muted: 30 12% 95.5%;
+    --muted-foreground: 240 4% 44%;
+    --accent: 30 14% 94%;
+    --accent-foreground: 240 6% 11%;
+    --destructive: 0 72% 50%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 30 8% 89%;
+    --input: 30 8% 85%;
+    --ring: 8 80% 54%;
+    --radius: 0.75rem;
+    --ink: 240 7% 11%;
+    --sale: 343 81% 47%;
+    --success: 160 84% 30%;
+    --warning: 38 92% 45%;
+  }
+  * { @apply border-border; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { @apply bg-background text-foreground antialiased; font-feature-settings: "tnum" 1; }
+  ::selection { background: hsl(var(--primary) / 0.2); }
+}
+
+@layer utilities {
+  .scrollbar-none { scrollbar-width: none; }
+  .scrollbar-none::-webkit-scrollbar { display: none; }
+  .pb-safe { padding-bottom: env(safe-area-inset-bottom); }
+  .text-balance { text-wrap: balance; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
