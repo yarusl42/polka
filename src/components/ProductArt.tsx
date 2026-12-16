@@ -1,5 +1,5 @@
 import { memo } from "react";
-import type { ArtKind } from "@/lib/db/schema";
+import type { ArtKind } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 /**

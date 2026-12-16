@@ -1,10 +1,19 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
-import { getRevision, subscribe } from "@/lib/db/storage";
+import { getRevision, invalidate, subscribe } from "@/lib/api/http";
+import { t } from "@/i18n";
 
-/** Revision of the shared database; changes on every write so views refresh in every role. */
+/** Bumps whenever data may have changed: after any write, every 20 s, and when the tab regains focus. */
 export function useDbRevision() {
   return useSyncExternalStore(subscribe, getRevision);
+}
+
+let pollingStarted = false;
+function startPolling() {
+  if (pollingStarted || typeof window === "undefined") return;
+  pollingStarted = true;
+  window.setInterval(() => document.visibilityState === "visible" && invalidate(), 20000);
+  window.addEventListener("focus", () => invalidate());
 }
 
 export interface QueryState<T> {
@@ -15,10 +24,11 @@ export interface QueryState<T> {
 }
 
 /**
- * Loads data from the mock API and re-runs whenever the database changes.
+ * Loads data from the API and refreshes it when anything changes.
  * Shows a loading state only for the first load of a given key (stale-while-revalidate).
  */
 export function useQuery<T>(fn: () => Promise<T>, deps: unknown[] = []): QueryState<T> {
+  startPolling();
   const rev = useDbRevision();
   const key = JSON.stringify(deps);
   const [state, setState] = useState<{ data: T | undefined; loading: boolean; error: Error | null; key: string }>({ data: undefined, loading: true, error: null, key });
@@ -28,10 +38,10 @@ export function useQuery<T>(fn: () => Promise<T>, deps: unknown[] = []): QuerySt
 
   useEffect(() => {
     let alive = true;
-    setState((s) => (s.key !== key ? { data: undefined, loading: true, error: null, key } : s.error ? { ...s, loading: true, error: null } : s));
+    setState((s) => (s.key !== key ? { data: undefined, loading: true, error: null, key } : s.error ? { ...s, loading: true } : s));
     fnRef.current().then(
       (data) => alive && setState({ data, loading: false, error: null, key }),
-      (error: Error) => alive && setState((s) => ({ data: s.key === key ? s.data : undefined, loading: false, error, key }))
+      (error: Error) => alive && setState((s) => ({ data: s.key === key ? s.data : undefined, loading: false, error, key })),
     );
     return () => {
       alive = false;
@@ -54,14 +64,14 @@ export function useAction<A extends unknown[], R>(fn: (...args: A) => Promise<R>
         if (opts.success) toast.success(typeof opts.success === "function" ? opts.success(r) : opts.success);
         return r;
       } catch (e) {
-        toast.error((e as Error).message || opts.error || "Что-то пошло не так");
+        toast.error((e as Error).message || opts.error || t("errors.server_error"));
         return undefined;
       } finally {
         setPending(false);
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [fn]
+    [fn],
   );
   return { run, pending };
 }

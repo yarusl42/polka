@@ -4,11 +4,18 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc -b && vite build",
-    "build:single": "tsc -b && vite build --mode single",
+    "dev": "concurrently -n api,web -c blue,magenta \"npm --prefix server run dev\" \"vite\"",
+    "dev:web": "vite",
+    "dev:api": "npm --prefix server run dev",
+    "build": "tsc -b && vite build && npm --prefix server run build",
+    "start": "npm --prefix server start",
+    "setup": "npm install && npm --prefix server install",
+    "typecheck": "tsc -b && tsc --noEmit -p tests && npm --prefix server run typecheck",
     "preview": "vite preview",
-    "typecheck": "tsc -b"
+    "test": "npm run test:unit && npm --prefix server test",
+    "test:unit": "vitest run",
+    "test:e2e": "playwright test",
+    "test:all": "npm test && npm run test:e2e"
   },
   "dependencies": {
     "@radix-ui/react-alert-dialog": "^1.2.4",
@@ -35,17 +42,19 @@
     "tailwind-merge": "^2.6.2"
   },
   "devDependencies": {
+    "@playwright/test": "1.63",
     "@types/node": "^26.6.12",
     "@types/react": "^18.3.33",
     "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "^4.7.0",
     "autoprefixer": "^10.7.1",
-    "playwright-core": "1.63",
+    "concurrently": "^9.2.5",
+    "jsdom": "^31.3.0",
     "postcss": "^8.5.35",
     "tailwindcss": "3.4",
     "tailwindcss-animate": "^1.0.7",
     "typescript": "5.7",
     "vite": "^6.4.6",
-    "vite-plugin-singlefile": "^2.3.4"
+    "vitest": "^5.1.2"
   }
 }

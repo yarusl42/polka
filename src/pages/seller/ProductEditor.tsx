@@ -13,23 +13,33 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { sellerApi, type ProductInput, type VariantInput } from "@/lib/api";
 import { useQuery } from "@/hooks/useApi";
-import type { ArtKind, ProductSpec } from "@/lib/db/schema";
-import { cn, discountPct, money, plural } from "@/lib/utils";
-import { AXIS } from "@/lib/db/catalogData";
+import type { ArtKind, ProductSpec } from "@/lib/types";
+import { cn, discountPct, money } from "@/lib/utils";
+import { AXIS } from "@/lib/variants";
+import { categoryName } from "@/lib/categories";
+import { catalogApi, uploadApi } from "@/lib/api";
+import { t } from "@/i18n";
 
 interface ColorOpt { name: string; hex: string }
 const keyOf = (o: Record<string, string>) => Object.entries(o).sort().map(([k, v]) => `${k}=${v}`).join("|");
 
 /** Downscale an uploaded image so it fits comfortably in browser storage. */
-function fileToDataUrl(file: File, max = 900): Promise<string> {
+/** Downscale in the browser, then upload the JPEG to the server. Returns the image URL. */
+async function uploadImage(file: File) {
+  const dataUrl = await fileToDataUrl(file);
+  const blob = await (await fetch(dataUrl)).blob();
+  return uploadApi.image(new File([blob], "photo.jpg", { type: "image/jpeg" }));
+}
+
+function fileToDataUrl(file: File, max = 1400): Promise<string> {
   return new Promise((resolve, reject) => {
-    if (!file.type.startsWith("image/")) return reject(new Error("Выберите файл изображения"));
-    if (file.size > 15 * 1024 * 1024) return reject(new Error("Изображение больше 15 МБ"));
+    if (!file.type.startsWith("image/")) return reject(new Error(t("seller.productEditor.chooseImageFile")));
+    if (file.size > 15 * 1024 * 1024) return reject(new Error(t("seller.productEditor.imageLargerThan15")));
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Не удалось прочитать файл"));
+    reader.onerror = () => reject(new Error(t("seller.productEditor.couldNotReadFile")));
     reader.onload = () => {
       const img = new Image();
-      img.onerror = () => reject(new Error("Этот формат изображения не поддерживается"));
+      img.onerror = () => reject(new Error(t("seller.productEditor.imageFormatNotSupported")));
       img.onload = () => {
         const scale = Math.min(1, max / Math.max(img.width, img.height));
         const c = document.createElement("canvas");
@@ -51,10 +61,10 @@ export default function ProductEditor() {
   const { id } = useParams();
   const isNew = !id;
   const nav = useNavigate();
-  const { data: categories } = useQuery(() => sellerApi.categories(), []);
+  const { data: categories } = useQuery(() => catalogApi.categories(), []);
   const { data: existing, loading, error } = useQuery(() => (id ? sellerApi.product(id) : Promise.resolve(null)), [id]);
 
-  const [form, setForm] = useState({ title: "", brand: "Urban Nest", categoryId: "", description: "", price: "", originalPrice: "", status: "published" as ProductInput["status"], featured: false });
+  const [form, setForm] = useState({ title: "", brand: "", categoryId: "", description: "", price: "", originalPrice: "", status: "published" as ProductInput["status"], featured: false });
   const [images, setImages] = useState<string[]>([]);
   const [specs, setSpecs] = useState<ProductSpec[]>([{ label: "", value: "" }]);
   const [useColor, setUseColor] = useState(false);
@@ -137,22 +147,22 @@ export default function ProductEditor() {
 
   function validate() {
     const e: Record<string, string> = {};
-    if (form.title.trim().length < 3) e.title = "Введите название товара (не короче 3 символов)";
-    if (!form.categoryId) e.categoryId = "Выберите категорию";
-    if (form.description.trim().length < 20) e.description = "Опишите товар хотя бы в 20 символах";
-    if (!(price > 0)) e.price = "Укажите цену больше 0";
-    if (form.originalPrice && original < price) e.originalPrice = "Должна быть не ниже цены";
-    if (useColor && !colors.length) e.variants = "Добавьте хотя бы один цвет или отключите цвета";
-    if (useSize && !sizes.length) e.variants = "Добавьте хотя бы один размер или отключите размеры";
-    if (variants.some((v) => !Number.isFinite(v.stock) || v.stock < 0)) e.variants = "Остаток должен быть 0 или больше";
-    variants.forEach((v) => { if (v.id && reserved[v.id] > v.stock) e.variants = `Остаток не может быть меньше резерва открытых заказов (${reserved[v.id]})`; });
+    if (form.title.trim().length < 3) e.title = t("seller.productEditor.enterProductNameLeast");
+    if (!form.categoryId) e.categoryId = t("seller.productEditor.chooseCategory");
+    if (form.description.trim().length < 20) e.description = t("seller.productEditor.describeProductLeast20");
+    if (!(price > 0)) e.price = t("seller.productEditor.enterPriceGreaterThan");
+    if (form.originalPrice && original < price) e.originalPrice = t("seller.productEditor.mustNotLowerThan");
+    if (useColor && !colors.length) e.variants = t("seller.productEditor.addLeastOneColor");
+    if (useSize && !sizes.length) e.variants = t("seller.productEditor.addLeastOneSize");
+    if (variants.some((v) => !Number.isFinite(v.stock) || v.stock < 0)) e.variants = t("seller.productEditor.stockMust0More");
+    variants.forEach((v) => { if (v.id && reserved[v.id] > v.stock) e.variants = t("seller.productEditor.stockCannotLowerThan", { reserved: reserved[v.id] }); });
     setErrors(e);
     return !Object.keys(e).length;
   }
 
   async function save() {
     if (!validate()) {
-      toast.error("Исправьте выделенные поля");
+      toast.error(t("seller.productEditor.fixHighlightedFields"));
       return;
     }
     setSaving(true);
@@ -161,10 +171,10 @@ export default function ProductEditor() {
       const pid = await sellerApi.saveProduct({
         id, title: form.title, brand: form.brand, categoryId: form.categoryId, description: form.description,
         specs, images: images.length ? images : [fallbackArt], price, originalPrice: original, status: form.status,
-        tags: [...(existing?.product.tags.filter((t) => t !== "featured") ?? []), ...(form.featured ? ["featured"] : [])],
+        tags: [...(existing?.product.tags.filter((tag) => tag !== "featured") ?? []), ...(form.featured ? ["featured"] : [])],
         variantAxes: axes, variants,
       });
-      toast.success(isNew ? (form.status === "published" ? "Товар опубликован на маркетплейсе" : "Товар сохранён без публикации") : "Изменения сохранены", { action: form.status === "published" ? { label: "Открыть на витрине", onClick: () => nav(`/product/${pid}`) } : undefined });
+      toast.success(isNew ? (form.status === "published" ? t("seller.productEditor.productPublishedMarketplace") : t("seller.productEditor.productSavedWithoutPublishing")) : t("seller.productEditor.changesSaved"), { action: form.status === "published" ? { label: t("seller.productEditor.viewStorefront"), onClick: () => nav(`/product/${pid}`) } : undefined });
       nav("/seller/products");
     } catch (e) {
       toast.error((e as Error).message);
@@ -177,54 +187,61 @@ export default function ProductEditor() {
 
   return (
     <div className="pb-20">
-      <Link to="/seller/products" className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4" /> Товары</Link>
+      <Link to="/seller/products" className="mb-3 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4 rtl:-scale-x-100" /> {" "}{t("seller.productEditor.products")}</Link>
+      {existing?.product.blockedAt && (
+        <div className="mb-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800" role="alert">
+          <p className="font-semibold">{t("moderation.blockedByPolka")}</p>
+          <p className="mt-0.5">{existing.product.blockReason}</p>
+          <p className="mt-1 text-red-800/80">{t("moderation.blockedSellerHint")}</p>
+        </div>
+      )}
       <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-ink">{isNew ? "Новый товар" : "Редактирование товара"}</h1>
-          {!isNew && <p className="text-sm text-muted-foreground">Изменения появятся на маркетплейсе сразу после сохранения.</p>}
+          <h1 className="text-2xl font-bold text-ink">{isNew ? t("seller.productEditor.newProduct") : t("seller.productEditor.editProduct")}</h1>
+          {!isNew && <p className="text-sm text-muted-foreground">{t("seller.productEditor.changesAppearMarketplaceRight")}</p>}
         </div>
         <div className="flex gap-2">
-          {!isNew && <Button variant="outline" asChild><Link to={`/product/${id}`}><ExternalLink /> Открыть на витрине</Link></Button>}
-          <Button onClick={save} loading={saving}>{isNew ? (form.status === "published" ? "Опубликовать товар" : "Сохранить товар") : "Сохранить изменения"}</Button>
+          {!isNew && <Button variant="outline" asChild><Link to={`/product/${id}`}><ExternalLink /> {" "}{t("seller.productEditor.viewStorefront")}</Link></Button>}
+          <Button onClick={save} loading={saving}>{isNew ? (form.status === "published" ? t("seller.productEditor.publishProduct") : t("seller.productEditor.saveProduct")) : t("seller.productEditor.saveChanges")}</Button>
         </div>
       </div>
 
       <div className="grid gap-5 lg:grid-cols-[1fr_340px]">
         <div className="space-y-5">
           <section className="space-y-4 rounded-xl border bg-background p-5">
-            <h2 className="font-semibold">Основное</h2>
-            <div className="space-y-1.5"><Label htmlFor="t">Название товара</Label><Input id="t" placeholder="Например, смартфон Aero X6, 6,7″" {...field("title")} /><FieldError>{errors.title}</FieldError></div>
+            <h2 className="font-semibold">{t("seller.productEditor.basics")}</h2>
+            <div className="space-y-1.5"><Label htmlFor="t">{t("seller.productEditor.productName")}</Label><Input id="t" placeholder={t("seller.productEditor.exampleAeroX6Smartphone")} {...field("title")} /><FieldError>{errors.title}</FieldError></div>
             <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5"><Label htmlFor="b">Бренд</Label><Input id="b" {...field("brand")} /></div>
+              <div className="space-y-1.5"><Label htmlFor="b">{t("seller.productEditor.brand")}</Label><Input id="b" {...field("brand")} /></div>
               <div className="space-y-1.5">
-                <Label>Категория</Label>
+                <Label>{t("seller.productEditor.category")}</Label>
                 <Select value={form.categoryId} onValueChange={(v) => setForm({ ...form, categoryId: v })}>
-                  <SelectTrigger aria-invalid={!!errors.categoryId}><SelectValue placeholder="Выберите" /></SelectTrigger>
-                  <SelectContent>{categories?.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
+                  <SelectTrigger aria-invalid={!!errors.categoryId}><SelectValue placeholder={t("seller.productEditor.choose")} /></SelectTrigger>
+                  <SelectContent>{categories?.map((c) => <SelectItem key={c.id} value={c.id}>{categoryName(c.slug)}</SelectItem>)}</SelectContent>
                 </Select>
                 <FieldError>{errors.categoryId}</FieldError>
               </div>
             </div>
-            <div className="space-y-1.5"><Label htmlFor="d">Описание</Label><Textarea id="d" rows={5} placeholder="Что это, для кого и чем хорош товар" {...field("description")} /><div className="flex justify-between"><FieldError>{errors.description}</FieldError><span className="ml-auto text-xs text-muted-foreground">{plural(form.description.length, "символ", "символа", "символов")}</span></div></div>
+            <div className="space-y-1.5"><Label htmlFor="d">{t("seller.productEditor.description")}</Label><Textarea id="d" rows={5} placeholder={t("seller.productEditor.whatWhoWhyGood")} {...field("description")} /><div className="flex justify-between"><FieldError>{errors.description}</FieldError><span className="ms-auto text-xs text-muted-foreground">{t("seller.productEditor.other", { count: form.description.length })}</span></div></div>
           </section>
 
           <section className="space-y-4 rounded-xl border bg-background p-5">
-            <div className="flex items-center justify-between"><h2 className="font-semibold">Фото</h2><span className="text-xs text-muted-foreground">Первое фото станет обложкой</span></div>
+            <div className="flex items-center justify-between"><h2 className="font-semibold">{t("seller.productEditor.photos")}</h2><span className="text-xs text-muted-foreground">{t("seller.productEditor.firstPhotoBecomesCover")}</span></div>
             <div className="grid grid-cols-3 gap-3 sm:grid-cols-5">
               {images.map((im, i) => (
                 <div key={i} className="group relative aspect-square overflow-hidden rounded-lg border">
-                  <ProductImage src={im} alt={`Фото ${i + 1}`} />
-                  {i === 0 && <span className="absolute left-1 top-1 rounded bg-ink px-1.5 py-0.5 text-[10px] font-medium text-white">Обложка</span>}
-                  <div className="absolute right-1 top-1 flex gap-1">
-                    {i > 0 && <button aria-label="Сделать обложкой" className="rounded bg-background/90 px-1.5 text-[10px] font-medium shadow" onClick={() => setImages([im, ...images.filter((_, j) => j !== i)])}>Обложка</button>}
-                    <button aria-label="Удалить фото" className="rounded bg-background/90 p-0.5 shadow" onClick={() => setImages(images.filter((_, j) => j !== i))}><X className="h-3.5 w-3.5" /></button>
+                  <ProductImage src={im} alt={t("seller.productEditor.photo", { value: i + 1 })} />
+                  {i === 0 && <span className="absolute start-1 top-1 rounded bg-ink px-1.5 py-0.5 text-[10px] font-medium text-white">{t("seller.productEditor.cover")}</span>}
+                  <div className="absolute end-1 top-1 flex gap-1">
+                    {i > 0 && <button aria-label={t("seller.productEditor.makeCover")} className="rounded bg-background/90 px-1.5 text-[10px] font-medium shadow" onClick={() => setImages([im, ...images.filter((_, j) => j !== i)])}>{t("seller.productEditor.cover")}</button>}
+                    <button aria-label={t("seller.productEditor.deletePhoto")} className="rounded bg-background/90 p-0.5 shadow" onClick={() => setImages(images.filter((_, j) => j !== i))}><X className="h-3.5 w-3.5" /></button>
                   </div>
                 </div>
               ))}
               {images.length < 8 && (
                 <>
-                  <button onClick={() => fileRef.current?.click()} className="flex aspect-square flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed text-xs text-muted-foreground hover:border-primary hover:text-primary"><Upload className="h-5 w-5" /> Загрузить</button>
-                  <button onClick={() => setArtOpen(true)} className="flex aspect-square flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed text-xs text-muted-foreground hover:border-primary hover:text-primary"><Palette className="h-5 w-5" /> Иллюстрация</button>
+                  <button onClick={() => fileRef.current?.click()} className="flex aspect-square flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed text-xs text-muted-foreground hover:border-primary hover:text-primary"><Upload className="h-5 w-5" /> {" "}{t("seller.productEditor.upload")}</button>
+                  <button onClick={() => setArtOpen(true)} className="flex aspect-square flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed text-xs text-muted-foreground hover:border-primary hover:text-primary"><Palette className="h-5 w-5" /> {" "}{t("seller.productEditor.illustration")}</button>
                 </>
               )}
             </div>
@@ -239,7 +256,7 @@ export default function ProductEditor() {
                 e.target.value = "";
                 for (const f of files) {
                   try {
-                    const url = await fileToDataUrl(f);
+                    const url = await uploadImage(f);
                     setImages((imgs) => [...imgs, url]);
                   } catch (err) {
                     toast.error((err as Error).message);
@@ -247,46 +264,46 @@ export default function ProductEditor() {
                 }
               }}
             />
-            {!images.length && <p className="flex items-center gap-2 text-xs text-muted-foreground"><ImagePlus className="h-4 w-4" /> Загрузите фото (JPG, PNG, WebP) или выберите встроенную иллюстрацию. Без фото будет использована иллюстрация категории.</p>}
+            {!images.length && <p className="flex items-center gap-2 text-xs text-muted-foreground"><ImagePlus className="h-4 w-4" /> {" "}{t("seller.productEditor.uploadPhotosJpgPng")}</p>}
           </section>
 
           <section className="space-y-4 rounded-xl border bg-background p-5">
-            <h2 className="font-semibold">Варианты и остатки</h2>
+            <h2 className="font-semibold">{t("seller.productEditor.variantsStock")}</h2>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="rounded-lg border p-3">
-                <label className="flex items-center justify-between text-sm font-medium">Цвета <Switch checked={useColor} onCheckedChange={(v) => { setUseColor(v); regenerate(colors, sizes, v, useSize); }} /></label>
+                <label className="flex items-center justify-between text-sm font-medium">{t("seller.productEditor.colors")}{" "}<Switch checked={useColor} onCheckedChange={(v) => { setUseColor(v); regenerate(colors, sizes, v, useSize); }} /></label>
                 {useColor && (
                   <div className="mt-3 space-y-2">
                     <div className="flex flex-wrap gap-1.5">
                       {colors.map((c) => (
-                        <span key={c.name} className="inline-flex items-center gap-1.5 rounded-full border py-0.5 pl-1 pr-1 text-xs">
+                        <span key={c.name} className="inline-flex items-center gap-1.5 rounded-full border py-0.5 ps-1 pe-1 text-xs">
                           <span className="h-4 w-4 rounded-full border" style={{ background: c.hex }} />{c.name}
-                          <button aria-label={`Удалить ${c.name}`} onClick={() => { const n = colors.filter((x) => x.name !== c.name); setColors(n); regenerate(n, sizes); }}><X className="h-3 w-3" /></button>
+                          <button aria-label={t("seller.productEditor.remove", { name: c.name })} onClick={() => { const n = colors.filter((x) => x.name !== c.name); setColors(n); regenerate(n, sizes); }}><X className="h-3 w-3" /></button>
                         </span>
                       ))}
                     </div>
                     <form className="flex gap-1.5" onSubmit={(e) => { e.preventDefault(); const name = newColor.name.trim(); if (!name || colors.some((c) => c.name.toLowerCase() === name.toLowerCase())) return; const n = [...colors, { name, hex: newColor.hex }]; setColors(n); regenerate(n, sizes); setNewColor({ name: "", hex: newColor.hex }); }}>
-                      <input type="color" aria-label="Цвет" value={newColor.hex} onChange={(e) => setNewColor({ ...newColor, hex: e.target.value })} className="h-9 w-10 cursor-pointer rounded border bg-transparent" />
-                      <Input className="h-9" placeholder="Название цвета" value={newColor.name} onChange={(e) => setNewColor({ ...newColor, name: e.target.value })} />
-                      <Button type="submit" size="sm" variant="outline" className="h-9">Добавить</Button>
+                      <input type="color" aria-label={t("seller.productEditor.color")} value={newColor.hex} onChange={(e) => setNewColor({ ...newColor, hex: e.target.value })} className="h-9 w-10 cursor-pointer rounded border bg-transparent" />
+                      <Input className="h-9" placeholder={t("seller.productEditor.colorName")} value={newColor.name} onChange={(e) => setNewColor({ ...newColor, name: e.target.value })} />
+                      <Button type="submit" size="sm" variant="outline" className="h-9">{t("seller.productEditor.add")}</Button>
                     </form>
                   </div>
                 )}
               </div>
               <div className="rounded-lg border p-3">
-                <label className="flex items-center justify-between text-sm font-medium">Размеры <Switch checked={useSize} onCheckedChange={(v) => { setUseSize(v); regenerate(colors, sizes, useColor, v); }} /></label>
+                <label className="flex items-center justify-between text-sm font-medium">{t("seller.productEditor.sizes")}{" "}<Switch checked={useSize} onCheckedChange={(v) => { setUseSize(v); regenerate(colors, sizes, useColor, v); }} /></label>
                 {useSize && (
                   <div className="mt-3 space-y-2">
                     <div className="flex flex-wrap gap-1.5">
                       {sizes.map((s) => (
-                        <span key={s} className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs">{s}<button aria-label={`Удалить ${s}`} onClick={() => { const n = sizes.filter((x) => x !== s); setSizes(n); regenerate(colors, n); }}><X className="h-3 w-3" /></button></span>
+                        <span key={s} className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs">{s}<button aria-label={t("seller.productEditor.remove2", { s })} onClick={() => { const n = sizes.filter((x) => x !== s); setSizes(n); regenerate(colors, n); }}><X className="h-3 w-3" /></button></span>
                       ))}
                     </div>
                     <form className="flex gap-1.5" onSubmit={(e) => { e.preventDefault(); const s = newSize.trim(); if (!s || sizes.includes(s)) return; const n = [...sizes, s]; setSizes(n); regenerate(colors, n); setNewSize(""); }}>
-                      <Input className="h-9" placeholder="Например, M или 42" value={newSize} onChange={(e) => setNewSize(e.target.value)} />
-                      <Button type="submit" size="sm" variant="outline" className="h-9">Добавить</Button>
+                      <Input className="h-9" placeholder={t("seller.productEditor.exampleM42")} value={newSize} onChange={(e) => setNewSize(e.target.value)} />
+                      <Button type="submit" size="sm" variant="outline" className="h-9">{t("seller.productEditor.add")}</Button>
                     </form>
-                    {!sizes.length && <button className="text-xs text-primary hover:underline" onClick={() => { const n = ["XS", "S", "M", "L", "XL"]; setSizes(n); regenerate(colors, n); }}>Добавить XS–XL</button>}
+                    {!sizes.length && <button className="text-xs text-primary hover:underline" onClick={() => { const n = ["XS", "S", "M", "L", "XL"]; setSizes(n); regenerate(colors, n); }}>{t("seller.productEditor.addXsXl")}</button>}
                   </div>
                 )}
               </div>
@@ -294,17 +311,17 @@ export default function ProductEditor() {
             <div className="overflow-x-auto rounded-lg border">
               <table className="w-full text-sm">
                 <thead className="bg-muted/50 text-xs text-muted-foreground">
-                  <tr><th className="px-3 py-2 text-left font-medium">Вариант</th><th className="px-3 py-2 text-left font-medium">Доплата</th><th className="px-3 py-2 text-left font-medium">Остаток</th><th className="px-3 py-2 text-right font-medium">Резерв</th></tr>
+                  <tr><th className="px-3 py-2 text-start font-medium">{t("seller.productEditor.variant")}</th><th className="px-3 py-2 text-start font-medium">{t("seller.productEditor.surcharge")}</th><th className="px-3 py-2 text-start font-medium">{t("seller.productEditor.stock")}</th><th className="px-3 py-2 text-end font-medium">{t("seller.productEditor.reserved")}</th></tr>
                 </thead>
                 <tbody>
                   {variants.map((v, i) => (
                     <tr key={keyOf(v.options) || "base"} className="border-t">
                       <td className="px-3 py-2">
-                        <span className="flex items-center gap-2">{v.colorHex && <span className="h-4 w-4 rounded-full border" style={{ background: v.colorHex }} />}{Object.values(v.options).join(" · ") || "Стандарт"}</span>
+                        <span className="flex items-center gap-2">{v.colorHex && <span className="h-4 w-4 rounded-full border" style={{ background: v.colorHex }} />}{Object.values(v.options).join(" · ") || t("seller.productEditor.standard")}</span>
                       </td>
-                      <td className="px-3 py-2"><Input className="h-8 w-24" inputMode="decimal" aria-label="Доплата" value={v.priceDelta} onChange={(e) => setVariants(variants.map((x, j) => (j === i ? { ...x, priceDelta: Number(e.target.value.replace(/[^\d.-]/g, "")) || 0 } : x)))} /></td>
-                      <td className="px-3 py-2"><Input className={cn("h-8 w-24", v.stock <= 5 && "border-amber-400")} inputMode="numeric" aria-label="Остаток" value={v.stock} onChange={(e) => setVariants(variants.map((x, j) => (j === i ? { ...x, stock: Math.max(0, parseInt(e.target.value.replace(/\D/g, "") || "0", 10)) } : x)))} /></td>
-                      <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">{v.id ? reserved[v.id] ?? 0 : 0}</td>
+                      <td className="px-3 py-2"><Input className="h-8 w-24" inputMode="decimal" aria-label={t("seller.productEditor.surcharge")} value={v.priceDelta} onChange={(e) => setVariants(variants.map((x, j) => (j === i ? { ...x, priceDelta: Number(e.target.value.replace(/[^\d.-]/g, "")) || 0 } : x)))} /></td>
+                      <td className="px-3 py-2"><Input className={cn("h-8 w-24", v.stock <= 5 && "border-amber-400")} inputMode="numeric" aria-label={t("seller.productEditor.stock")} value={v.stock} onChange={(e) => setVariants(variants.map((x, j) => (j === i ? { ...x, stock: Math.max(0, parseInt(e.target.value.replace(/\D/g, "") || "0", 10)) } : x)))} /></td>
+                      <td className="px-3 py-2 text-end tabular-nums text-muted-foreground">{v.id ? reserved[v.id] ?? 0 : 0}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -312,52 +329,51 @@ export default function ProductEditor() {
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <FieldError>{errors.variants}</FieldError>
-              <span className="ml-auto text-xs text-muted-foreground">{plural(variants.length, "вариант", "варианта", "вариантов")} · на складе {variants.reduce((a, v) => a + v.stock, 0)} шт.</span>
+              <span className="ms-auto text-xs text-muted-foreground">{t("seller.productEditor.otherPcsStock", { length: variants.length, reduce: variants.reduce((a, v) => a + v.stock, 0) })}</span>
             </div>
           </section>
 
           <section className="space-y-3 rounded-xl border bg-background p-5">
-            <h2 className="font-semibold">Характеристики</h2>
+            <h2 className="font-semibold">{t("seller.productEditor.specifications")}</h2>
             {specs.map((s, i) => (
               <div key={i} className="flex gap-2">
-                <Input placeholder="Название, например «Материал»" aria-label="Название характеристики" value={s.label} onChange={(e) => setSpecs(specs.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
-                <Input placeholder="Значение, например «100% хлопок»" aria-label="Значение характеристики" value={s.value} onChange={(e) => setSpecs(specs.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} />
-                <Button variant="ghost" size="icon" aria-label="Удалить характеристику" onClick={() => setSpecs(specs.filter((_, j) => j !== i))}><Trash2 /></Button>
+                <Input placeholder={t("seller.productEditor.nameExampleMaterial")} aria-label={t("seller.productEditor.specificationName")} value={s.label} onChange={(e) => setSpecs(specs.map((x, j) => (j === i ? { ...x, label: e.target.value } : x)))} />
+                <Input placeholder={t("seller.productEditor.valueExample100Cotton")} aria-label={t("seller.productEditor.specificationValue")} value={s.value} onChange={(e) => setSpecs(specs.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} />
+                <Button variant="ghost" size="icon" aria-label={t("seller.productEditor.removeSpecification")} onClick={() => setSpecs(specs.filter((_, j) => j !== i))}><Trash2 /></Button>
               </div>
             ))}
-            <Button variant="outline" size="sm" onClick={() => setSpecs([...specs, { label: "", value: "" }])}><Plus /> Добавить характеристику</Button>
+            <Button variant="outline" size="sm" onClick={() => setSpecs([...specs, { label: "", value: "" }])}><Plus /> {" "}{t("seller.productEditor.addSpecification")}</Button>
           </section>
         </div>
 
         <aside className="space-y-5">
           <section className="space-y-4 rounded-xl border bg-background p-5">
-            <h2 className="font-semibold">Цена</h2>
-            <div className="space-y-1.5"><Label htmlFor="pr">Цена, ₪</Label><Input id="pr" inputMode="decimal" placeholder="0.00" {...field("price")} onChange={(e) => setForm({ ...form, price: e.target.value.replace(/[^\d.]/g, "") })} /><FieldError>{errors.price}</FieldError></div>
-            <div className="space-y-1.5"><Label htmlFor="op">Цена до скидки, ₪</Label><Input id="op" inputMode="decimal" placeholder="Необязательно" {...field("originalPrice")} onChange={(e) => setForm({ ...form, originalPrice: e.target.value.replace(/[^\d.]/g, "") })} /><FieldError>{errors.originalPrice}</FieldError></div>
+            <h2 className="font-semibold">{t("seller.productEditor.price")}</h2>
+            <div className="space-y-1.5"><Label htmlFor="pr">{t("seller.productEditor.price2")}</Label><Input id="pr" inputMode="decimal" placeholder="0.00" {...field("price")} onChange={(e) => setForm({ ...form, price: e.target.value.replace(/[^\d.]/g, "") })} /><FieldError>{errors.price}</FieldError></div>
+            <div className="space-y-1.5"><Label htmlFor="op">{t("seller.productEditor.priceBeforeDiscount")}</Label><Input id="op" inputMode="decimal" placeholder={t("seller.productEditor.optional")} {...field("originalPrice")} onChange={(e) => setForm({ ...form, originalPrice: e.target.value.replace(/[^\d.]/g, "") })} /><FieldError>{errors.originalPrice}</FieldError></div>
             {price > 0 && (
               <div className="rounded-lg bg-muted p-3 text-sm">
-                <p className="text-muted-foreground">Покупатели увидят</p>
-                <p className="mt-1"><span className={cn("text-xl font-bold", pct > 0 && "text-sale")}>{money(price)}</span>{pct > 0 && <><span className="ml-2 text-muted-foreground line-through">{money(original)}</span> <Badge tone="sale" className="ml-1">−{pct}%</Badge></>}</p>
+                <p className="text-muted-foreground">{t("seller.productEditor.customersSee")}</p>
+                <p className="mt-1"><span className={cn("text-xl font-bold", pct > 0 && "text-sale")}>{money(price)}</span>{pct > 0 && <><span className="ms-2 text-muted-foreground line-through">{money(original)}</span> <Badge tone="sale" className="ms-1">−{pct}%</Badge></>}</p>
               </div>
             )}
           </section>
           <section className="space-y-4 rounded-xl border bg-background p-5">
-            <h2 className="font-semibold">Видимость</h2>
-            <label className="flex items-center justify-between gap-3 text-sm"><span><span className="block font-medium">Опубликован</span><span className="text-xs text-muted-foreground">Виден и доступен для покупки на маркетплейсе</span></span><Switch checked={form.status === "published"} onCheckedChange={(v) => setForm({ ...form, status: v ? "published" : "draft" })} /></label>
-            <label className="flex items-center justify-between gap-3 text-sm"><span><span className="block font-medium">Выбор редакции</span><span className="text-xs text-muted-foreground">Показывать в подборке на главной</span></span><Switch checked={form.featured} onCheckedChange={(v) => setForm({ ...form, featured: v })} /></label>
-            {form.status === "archived" && <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900">Товар в архиве. Включите «Опубликован», чтобы вернуть его.</p>}
+            <h2 className="font-semibold">{t("seller.productEditor.visibility")}</h2>
+            <label className="flex items-center justify-between gap-3 text-sm"><span><span className="block font-medium">{t("seller.productEditor.published")}</span><span className="text-xs text-muted-foreground">{t("seller.productEditor.visibleAvailablePurchaseMarketplace")}</span></span><Switch checked={form.status === "published"} onCheckedChange={(v) => setForm({ ...form, status: v ? "published" : "draft" })} /></label>
+            {form.status === "archived" && <p className="rounded-lg bg-amber-50 p-2 text-xs text-amber-900">{t("seller.productEditor.productArchivedTurnPublished")}</p>}
           </section>
           <section className="overflow-hidden rounded-xl border bg-background">
-            <div className="aspect-[4/3] bg-muted"><ProductImage src={images[0] ?? fallbackArtFor()} alt="Предпросмотр" /></div>
-            <div className="p-4"><p className="text-xs text-muted-foreground">Так выглядит карточка</p><p className="line-clamp-2 text-sm font-medium">{form.title || "Название товара"}</p><p className="font-bold">{price > 0 ? money(price) : "—"}</p></div>
+            <div className="aspect-[4/3] bg-muted"><ProductImage src={images[0] ?? fallbackArtFor()} alt={t("seller.productEditor.preview")} /></div>
+            <div className="p-4"><p className="text-xs text-muted-foreground">{t("seller.productEditor.howCardLooks")}</p><p className="line-clamp-2 text-sm font-medium">{form.title || t("seller.productEditor.productName")}</p><p className="font-bold">{price > 0 ? money(price) : "—"}</p></div>
           </section>
         </aside>
       </div>
 
-      <div className="fixed inset-x-0 bottom-0 z-20 border-t bg-background/95 p-3 backdrop-blur lg:left-[248px]">
+      <div className="fixed inset-x-0 bottom-0 z-20 border-t bg-background/95 p-3 backdrop-blur lg:start-[248px]">
         <div className="mx-auto flex max-w-[1280px] items-center justify-end gap-2 px-2">
-          <Button variant="outline" onClick={() => nav("/seller/products")}>Отмена</Button>
-          <Button onClick={save} loading={saving}>{isNew ? (form.status === "published" ? "Опубликовать товар" : "Сохранить товар") : "Сохранить изменения"}</Button>
+          <Button variant="outline" onClick={() => nav("/seller/products")}>{t("seller.productEditor.cancel")}</Button>
+          <Button onClick={save} loading={saving}>{isNew ? (form.status === "published" ? t("seller.productEditor.publishProduct") : t("seller.productEditor.saveProduct")) : t("seller.productEditor.saveChanges")}</Button>
         </div>
       </div>
 
@@ -375,9 +391,9 @@ function ArtPicker({ open, onOpenChange, onPick, defaultHex }: { open: boolean; 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl">
-        <DialogHeader><DialogTitle>Встроенная иллюстрация</DialogTitle></DialogHeader>
+        <DialogHeader><DialogTitle>{t("seller.productEditor.builtIllustration")}</DialogTitle></DialogHeader>
         <div className="grid gap-4 sm:grid-cols-[1fr_200px]">
-          <div className="grid max-h-[320px] grid-cols-5 gap-2 overflow-y-auto pr-1 sm:grid-cols-6">
+          <div className="grid max-h-[320px] grid-cols-5 gap-2 overflow-y-auto pe-1 sm:grid-cols-6">
             {ART_KINDS.map((k) => (
               <button key={k} onClick={() => setKind(k)} aria-label={k} aria-pressed={kind === k} className={cn("aspect-square overflow-hidden rounded-lg border-2", kind === k ? "border-primary" : "border-transparent")}>
                 <ProductImage src={`art:${k}:${main}:${accent}:0`} alt={k} />
@@ -385,12 +401,12 @@ function ArtPicker({ open, onOpenChange, onPick, defaultHex }: { open: boolean; 
             ))}
           </div>
           <div className="space-y-3">
-            <div className="aspect-square overflow-hidden rounded-xl border"><ProductImage src={src} alt="Предпросмотр" /></div>
-            <div className="flex items-center gap-2 text-sm"><input type="color" aria-label="Основной цвет" value={main} onChange={(e) => setMain(e.target.value)} className="h-8 w-10 rounded border" /> Основной <input type="color" aria-label="Акцентный цвет" value={accent} onChange={(e) => setAccent(e.target.value)} className="ml-2 h-8 w-10 rounded border" /> Акцент</div>
-            <div className="flex gap-1">{[0, 1, 2].map((v) => <Button key={v} size="sm" variant={view === v ? "default" : "outline"} onClick={() => setView(v)}>Ракурс {v + 1}</Button>)}</div>
+            <div className="aspect-square overflow-hidden rounded-xl border"><ProductImage src={src} alt={t("seller.productEditor.preview")} /></div>
+            <div className="flex items-center gap-2 text-sm"><input type="color" aria-label={t("seller.productEditor.mainColor")} value={main} onChange={(e) => setMain(e.target.value)} className="h-8 w-10 rounded border" /> {" "}{t("seller.productEditor.main")}{" "}<input type="color" aria-label={t("seller.productEditor.accentColor")} value={accent} onChange={(e) => setAccent(e.target.value)} className="ms-2 h-8 w-10 rounded border" /> {" "}{t("seller.productEditor.accent")}</div>
+            <div className="flex gap-1">{[0, 1, 2].map((v) => <Button key={v} size="sm" variant={view === v ? "default" : "outline"} onClick={() => setView(v)}>{t("seller.productEditor.angle", { value: v + 1 })}</Button>)}</div>
           </div>
         </div>
-        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>Отмена</Button><Button onClick={() => { onPick(src); onOpenChange(false); }}>Добавить фото</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={() => onOpenChange(false)}>{t("seller.productEditor.cancel")}</Button><Button onClick={() => { onPick(src); onOpenChange(false); }}>{t("seller.productEditor.addPhoto")}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   );

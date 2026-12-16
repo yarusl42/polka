@@ -1,6 +1,7 @@
-import type { Fulfillment, FulfillmentStatus, OrderStatus, ReturnStatus, Role } from "./db/schema";
+import type { FulfillmentStatus, OrderStatus, ReturnStatus } from "./types";
+import { t } from "@/i18n";
 
-/** Shared order state machine. Used by the seed generator and the mock API. */
+/** Order status metadata shared by the customer, seller and pickup views. */
 
 export const FLOW: FulfillmentStatus[] = ["placed", "confirmed", "packed", "shipped", "ready", "collected"];
 
@@ -16,73 +17,25 @@ export const RANK: Record<FulfillmentStatus, number> = {
 
 export type FulfillmentAction = "confirm" | "pack" | "ship" | "receive" | "collect" | "cancel";
 
-export const TRANSITIONS: Record<FulfillmentAction, { from: FulfillmentStatus[]; to: FulfillmentStatus; roles: Role[] }> = {
-  confirm: { from: ["placed"], to: "confirmed", roles: ["seller"] },
-  pack: { from: ["confirmed"], to: "packed", roles: ["seller"] },
-  ship: { from: ["packed"], to: "shipped", roles: ["seller"] },
-  receive: { from: ["shipped"], to: "ready", roles: ["pickup"] },
-  collect: { from: ["ready"], to: "collected", roles: ["pickup"] },
-  cancel: { from: ["placed", "confirmed", "packed"], to: "cancelled", roles: ["customer", "seller"] },
-};
-
-export const ACTION_LABEL: Record<FulfillmentAction, string> = {
-  confirm: "подтвердить",
-  pack: "упаковать",
-  ship: "отправить",
-  receive: "принять",
-  collect: "выдать",
-  cancel: "отменить",
-};
-
-export const ROLE_LABEL: Record<Role, string> = {
-  customer: "покупатель",
-  seller: "продавец",
-  pickup: "пункт выдачи",
-};
-
-export function canTransition(action: FulfillmentAction, from: FulfillmentStatus, role: Role) {
-  const t = TRANSITIONS[action];
-  return t.from.includes(from) && t.roles.includes(role);
-}
-
-export class TransitionError extends Error {}
-
-export function assertTransition(action: FulfillmentAction, from: FulfillmentStatus, role: Role) {
-  const t = TRANSITIONS[action];
-  if (!t.roles.includes(role)) throw new TransitionError(`Действие «${ACTION_LABEL[action]}» доступно только для ролей: ${t.roles.map((r) => ROLE_LABEL[r]).join(", ")}`);
-  if (!t.from.includes(from))
-    throw new TransitionError(`Нельзя выполнить «${ACTION_LABEL[action]}»: статус заказа «${STATUS_LABEL[from]}»`);
-  return t.to;
-}
-
-/** Order status derived from its per-seller fulfilments (slowest one wins). */
-export function aggregateStatus(fs: Pick<Fulfillment, "status">[]): OrderStatus {
-  const active = fs.filter((f) => f.status !== "cancelled");
-  if (active.length === 0) return "cancelled";
-  let min = active[0].status;
-  for (const f of active) if (RANK[f.status] < RANK[min]) min = f.status;
-  return min;
-}
-
 export const STATUS_LABEL: Record<OrderStatus, string> = {
-  placed: "Оформлен",
-  confirmed: "Подтверждён",
-  packed: "Упакован",
-  shipped: "В пути",
-  ready: "Готов к выдаче",
-  collected: "Получен",
-  cancelled: "Отменён",
-  return_requested: "Запрошен возврат",
-  return_accepted: "Возврат принят",
-  return_rejected: "Возврат отклонён",
-  refunded: "Деньги возвращены",
+  placed: t("orderLogic.placed"),
+  confirmed: t("orderLogic.confirmed"),
+  packed: t("orderLogic.packed"),
+  shipped: t("orderLogic.transit"),
+  ready: t("orderLogic.readyPickup"),
+  collected: t("orderLogic.received"),
+  cancelled: t("orderLogic.cancelled"),
+  return_requested: t("orderLogic.returnRequested"),
+  return_accepted: t("orderLogic.returnAccepted"),
+  return_rejected: t("orderLogic.returnRejected"),
+  refunded: t("orderLogic.moneyRefunded"),
 };
 
 export const RETURN_LABEL: Record<ReturnStatus, string> = {
-  requested: "На рассмотрении",
-  accepted: "Принят",
-  rejected: "Отклонён",
-  refunded: "Деньги возвращены",
+  requested: t("orderLogic.underReview"),
+  accepted: t("orderLogic.accepted"),
+  rejected: t("orderLogic.rejected"),
+  refunded: t("orderLogic.moneyRefunded"),
 };
 
 export type Tone = "neutral" | "info" | "progress" | "success" | "warning" | "danger" | "brand";
@@ -111,10 +64,24 @@ export const RETURN_TONE: Record<ReturnStatus, Tone> = {
 export const OPEN_STATUSES: FulfillmentStatus[] = ["placed", "confirmed", "packed", "shipped", "ready"];
 
 export const RETURN_WINDOW_DAYS = 14;
-export const RETURN_REASONS = [
-  "Не подошёл размер",
-  "Товар повреждён или с браком",
-  "Не соответствует описанию",
-  "Прислали не тот товар",
-  "Передумал",
-];
+export const RETURN_REASONS = ["size", "damaged", "not_as_described", "wrong_item", "changed_mind"] as const;
+export const RETURN_REASON_LABEL: Record<string, string> = {
+  size: t("orderLogic.wrongSize"),
+  damaged: t("orderLogic.itemDamagedDefective"),
+  not_as_described: t("orderLogic.notDescribed"),
+  wrong_item: t("orderLogic.receivedWrongItem"),
+  changed_mind: t("orderLogic.changedMyMind"),
+};
+
+export const CUSTOMER_CANCEL_REASONS = ["changed_mind", "better_price", "mistake", "too_long"] as const;
+export const SELLER_CANCEL_REASONS = ["out_of_stock", "damaged_in_warehouse", "cannot_ship", "fraud"] as const;
+export const CANCEL_REASON_LABEL: Record<string, string> = {
+  changed_mind: t("orderLogic.changedMyMind2"),
+  better_price: t("orderLogic.foundCheaper"),
+  mistake: t("orderLogic.orderedMistake"),
+  too_long: t("orderLogic.deliveryTakesTooLong"),
+  out_of_stock: t("orderLogic.productSoldOut"),
+  damaged_in_warehouse: t("orderLogic.itemDamagedWarehouse"),
+  cannot_ship: t("orderLogic.tShipTime"),
+  fraud: t("orderLogic.suspectedFraud"),
+};

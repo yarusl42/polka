@@ -1,10 +1,13 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
-import { viteSingleFile } from "vite-plugin-singlefile";
 import path from "node:path";
 
-export default defineConfig(({ mode }) => ({
-  plugins: [react(), ...(mode === "single" ? [viteSingleFile()] : [])],
+const api = process.env.API_URL ?? "http://localhost:3001";
+
+export default defineConfig({
+  plugins: [react()],
   resolve: { alias: { "@": path.resolve(__dirname, "src") } },
-  build: { outDir: mode === "single" ? "dist-single" : "dist", chunkSizeWarningLimit: 2000 },
-}));
+  server: { proxy: { "/api": api, "/uploads": api } },
+  preview: { proxy: { "/api": api, "/uploads": api } },
+  build: { outDir: "dist", chunkSizeWarningLimit: 2000 },
+});

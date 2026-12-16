@@ -1,3 +1,5 @@
+import { intlLocale } from "@/i18n";
+import { convert, displayCurrency } from "./currency";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 
@@ -10,32 +12,36 @@ export function uid(prefix = "id") {
   return `${prefix}_${Date.now().toString(36)}${rnd}`;
 }
 
-let currencySymbol = "₪";
-export function setCurrency(sym: string) {
-  currencySymbol = sym;
-}
-
-const NBSP = "\u00A0";
-
-/** Formats an amount in shekels, Russian style: "1 299 ₪", "84,50 ₪". Whole amounts drop the agorot. */
-export function money(n: number, opts: { cents?: boolean } = {}) {
-  const v = Math.abs(n);
-  const whole = Math.abs(v - Math.round(v)) < 0.005;
-  const cents = opts.cents ?? !whole;
-  const s = v.toLocaleString("ru-RU", {
+/**
+ * Formats an amount given in shekels, in the chosen display currency and the current language:
+ * "1 299 ₪", "$347", "‏1,299 ₪". Whole amounts drop the cents. Pass `currency: "ILS"` to always show shekels.
+ */
+export function money(ils: number, opts: { cents?: boolean; currency?: "ILS" } = {}) {
+  const currency = opts.currency ?? displayCurrency();
+  const n = currency === "ILS" ? ils : convert(ils);
+  // Converted prices are rounded to whole units unless they are small
+  const whole = Math.abs(Math.abs(n) - Math.round(Math.abs(n))) < 0.005;
+  const cents = opts.cents ?? (!whole && (currency === "ILS" || Math.abs(n) < 100));
+  return new Intl.NumberFormat(intlLocale(), {
+    style: "currency",
+    currency,
+    currencyDisplay: "narrowSymbol",
     minimumFractionDigits: cents ? 2 : 0,
     maximumFractionDigits: cents ? 2 : 0,
-  });
-  return `${n < 0 ? "−" : ""}${s}${NBSP}${currencySymbol}`;
+  }).format(n);
 }
 
-export function compactMoney(n: number) {
-  if (Math.abs(n) >= 1000) return `${(n / 1000).toLocaleString("ru-RU", { maximumFractionDigits: n >= 10000 ? 0 : 1 })}${NBSP}тыс.${NBSP}${currencySymbol}`;
-  return `${Math.round(n)}${NBSP}${currencySymbol}`;
+export function compactMoney(ils: number) {
+  const n = convert(ils);
+  return new Intl.NumberFormat(intlLocale(), { style: "currency", currency: displayCurrency(), currencyDisplay: "narrowSymbol", notation: "compact", maximumFractionDigits: Math.abs(n) >= 10000 ? 0 : 1 }).format(n);
 }
 
 export function num(n: number) {
-  return n.toLocaleString("ru-RU");
+  return n.toLocaleString(intlLocale());
+}
+
+export function pct(n: number, digits = 0) {
+  return new Intl.NumberFormat(intlLocale(), { style: "percent", maximumFractionDigits: digits }).format(n);
 }
 
 export function discountPct(price: number, original: number) {
@@ -45,7 +51,7 @@ export function discountPct(price: number, original: number) {
 
 export function fmtDate(iso: string, withTime = false) {
   const d = new Date(iso);
-  return d.toLocaleString("ru-RU", {
+  return d.toLocaleString(intlLocale(), {
     month: "short",
     day: "numeric",
     year: d.getFullYear() !== new Date().getFullYear() ? "numeric" : undefined,
@@ -54,18 +60,32 @@ export function fmtDate(iso: string, withTime = false) {
 }
 
 export function fmtDay(iso: string) {
-  return new Date(iso).toLocaleDateString("ru-RU", { weekday: "short", month: "short", day: "numeric" });
+  return new Date(iso).toLocaleDateString(intlLocale(), { weekday: "short", month: "short", day: "numeric" });
+}
+
+/** Short axis label for a day key or ISO date ("12 дек.", "Dec 12"). */
+export function fmtShortDay(iso: string) {
+  return new Date(iso.length === 10 ? `${iso}T12:00:00` : iso).toLocaleDateString(intlLocale(), { month: "short", day: "numeric" });
+}
+
+export function fmtWeekday(iso: string) {
+  return new Date(iso).toLocaleDateString(intlLocale(), { weekday: "short" });
+}
+
+export function fmtMonth(key: string) {
+  return new Date(`${key}-15T12:00:00`).toLocaleDateString(intlLocale(), { month: "short" });
 }
 
 export function relTime(iso: string) {
-  const diff = Date.now() - new Date(iso).getTime();
-  const m = Math.round(diff / 60000);
-  if (m < 1) return "только что";
-  if (m < 60) return `${m} мин назад`;
+  const rtf = new Intl.RelativeTimeFormat(intlLocale(), { numeric: "auto" });
+  const diff = (new Date(iso).getTime() - Date.now()) / 1000;
+  const m = Math.round(diff / 60);
+  if (Math.abs(m) < 1) return rtf.format(0, "second");
+  if (Math.abs(m) < 60) return rtf.format(m, "minute");
   const h = Math.round(m / 60);
-  if (h < 24) return `${h} ч назад`;
+  if (Math.abs(h) < 24) return rtf.format(h, "hour");
   const d = Math.round(h / 24);
-  if (d < 30) return `${plural(d, "день", "дня", "дней")} назад`;
+  if (Math.abs(d) < 30) return rtf.format(d, "day");
   return fmtDate(iso);
 }
 
@@ -81,32 +101,6 @@ export function addDays(d: Date, days: number) {
 
 export function dayKey(d: Date) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-/** Russian plural: plural(5, "товар", "товара", "товаров") → "5 товаров". */
-export function plural(n: number, one: string, few: string, many: string) {
-  return `${num(n)} ${pluralWord(n, one, few, many)}`;
-}
-
-export function pluralWord(n: number, one: string, few: string, many: string) {
-  const a = Math.abs(n) % 100;
-  const b = a % 10;
-  if (a > 10 && a < 20) return many;
-  if (b === 1) return one;
-  if (b >= 2 && b <= 4) return few;
-  return many;
-}
-
-/** Deterministic PRNG for seed data. */
-export function mulberry32(seed: number) {
-  let a = seed;
-  return () => {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 export function sleep(ms: number) {

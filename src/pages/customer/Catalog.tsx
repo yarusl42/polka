@@ -12,22 +12,27 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogTitle, SheetContent } from "@/components/ui/dialog";
 import { catalogApi, type SortKey } from "@/lib/api";
 import { useQuery } from "@/hooks/useApi";
-import { cn, plural } from "@/lib/utils";
+import { cn, money } from "@/lib/utils";
+import { categoryName } from "@/lib/categories";
+import { t } from "@/i18n";
+import { usePageTitle } from "@/hooks/usePageTitle";
+import { convert, currencySymbol, displayCurrency, fromDisplay } from "@/lib/currency";
 
 const SORTS: { value: SortKey; label: string }[] = [
-  { value: "popular", label: "По популярности" },
-  { value: "rating", label: "По рейтингу" },
-  { value: "price_asc", label: "Сначала дешевле" },
-  { value: "price_desc", label: "Сначала дороже" },
-  { value: "newest", label: "Новинки" },
-  { value: "discount", label: "По размеру скидки" },
+  { value: "relevance", label: t("customer.catalog.relevance") },
+  { value: "popular", label: t("customer.catalog.mostPopular") },
+  { value: "rating", label: t("customer.catalog.topRated") },
+  { value: "price_asc", label: t("customer.catalog.priceLowHigh") },
+  { value: "price_desc", label: t("customer.catalog.priceHighLow") },
+  { value: "newest", label: t("customer.catalog.newest") },
+  { value: "discount", label: t("customer.catalog.biggestDiscount") },
 ];
 
 export default function CatalogPage() {
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
   const category = params.get("category") ?? "";
-  const sort = (params.get("sort") as SortKey) || "popular";
+  const sort = (params.get("sort") as SortKey) || (q ? "relevance" : "popular");
   const minPrice = params.get("min") ? Number(params.get("min")) : undefined;
   const maxPrice = params.get("max") ? Number(params.get("max")) : undefined;
   const minRating = params.get("rating") ? Number(params.get("rating")) : undefined;
@@ -49,7 +54,9 @@ export default function CatalogPage() {
     setParams(next, { replace: true });
   }
   const activeCount = [minPrice, maxPrice, minRating, inStock || undefined, onSale || undefined, tag].filter((x) => x != null).length + brands.length;
-  const title = q ? `Результаты по запросу «${q}»` : data?.category?.name ?? (tag === "featured" ? "Выбор редакции" : onSale ? "Скидки" : "Все товары");
+  const title = q ? t("customer.catalog.results", { q }) : (data?.category ? categoryName(data.category.slug) : undefined) ?? (tag === "featured" ? t("customer.catalog.editorSChoice") : onSale ? t("customer.catalog.deals") : t("customer.catalog.allProducts"));
+
+  usePageTitle(title);
 
   const filters = (
     <Filters
@@ -73,30 +80,30 @@ export default function CatalogPage() {
       <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold text-ink md:text-3xl">{title}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">{loading ? "Загрузка…" : plural(data?.total ?? 0, "товар", "товара", "товаров")}</p>
+          <p className="mt-1 text-sm text-muted-foreground">{loading ? t("customer.catalog.loading") : t("customer.catalog.other", { count: data?.total ?? 0 })}</p>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="outline" className="lg:hidden" onClick={() => setSheet(true)}>
-            <SlidersHorizontal /> Фильтры {activeCount > 0 && <span className="rounded-full bg-primary px-1.5 text-xs text-white">{activeCount}</span>}
+            <SlidersHorizontal /> {" "}{t("customer.catalog.filters")}{" "}{activeCount > 0 && <span className="rounded-full bg-primary px-1.5 text-xs text-white">{activeCount}</span>}
           </Button>
           <Select value={sort} onValueChange={(v) => set("sort", v)}>
-            <SelectTrigger className="w-[190px]" aria-label="Сортировка"><SelectValue /></SelectTrigger>
+            <SelectTrigger className="w-[190px]" aria-label={t("customer.catalog.sort")}><SelectValue /></SelectTrigger>
             <SelectContent align="end">
-              {SORTS.map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}
+              {SORTS.filter((s) => q || s.value !== "relevance").map((s) => <SelectItem key={s.value} value={s.value}>{s.label}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>
       </div>
       {(q || activeCount > 0) && (
         <div className="mb-4 flex flex-wrap gap-2">
-          {q && <Chip onClear={() => set("q", null)}>Поиск: {q}</Chip>}
+          {q && <Chip onClear={() => set("q", null)}>{t("customer.catalog.search", { q })}</Chip>}
           {brands.map((b) => <Chip key={b} onClear={() => set("brand", null, (p) => { p.delete("brand"); brands.filter((x) => x !== b).forEach((x) => p.append("brand", x)); })}>{b}</Chip>)}
-          {minPrice != null && <Chip onClear={() => set("min", null)}>От {minPrice} ₪</Chip>}
-          {maxPrice != null && <Chip onClear={() => set("max", null)}>До {maxPrice} ₪</Chip>}
-          {minRating != null && <Chip onClear={() => set("rating", null)}>от {minRating} звёзд</Chip>}
-          {inStock && <Chip onClear={() => set("stock", null)}>В наличии</Chip>}
-          {onSale && <Chip onClear={() => set("onSale", null)}>Со скидкой</Chip>}
-          {tag && <Chip onClear={() => set("tag", null)}>Выбор редакции</Chip>}
+          {minPrice != null && <Chip onClear={() => set("min", null)}>{t("customer.catalog.from", { minPrice: money(minPrice) })}</Chip>}
+          {maxPrice != null && <Chip onClear={() => set("max", null)}>{t("customer.catalog.up", { maxPrice: money(maxPrice) })}</Chip>}
+          {minRating != null && <Chip onClear={() => set("rating", null)}>{t("customer.catalog.stars", { minRating })}</Chip>}
+          {inStock && <Chip onClear={() => set("stock", null)}>{t("customer.catalog.stock")}</Chip>}
+          {onSale && <Chip onClear={() => set("onSale", null)}>{t("customer.catalog.sale")}</Chip>}
+          {tag && <Chip onClear={() => set("tag", null)}>{t("customer.catalog.editorSChoice")}</Chip>}
         </div>
       )}
       <div className="grid gap-8 lg:grid-cols-[240px_1fr]">
@@ -105,16 +112,19 @@ export default function CatalogPage() {
           {error && <ErrorState error={error} onRetry={refetch} />}
           {loading && <GridSkeleton count={10} />}
           {data && !data.items.length && (
-            <EmptyState icon={SearchX} title="Ничего не найдено" description="Измените запрос или уберите часть фильтров." action={<Button variant="outline" onClick={() => setParams(new URLSearchParams(), { replace: true })}>Сбросить всё</Button>} />
+            <EmptyState icon={SearchX} title={t("customer.catalog.nothingFound")} description={t("customer.catalog.changeSearchRemoveSome")} action={<Button variant="outline" onClick={() => setParams(new URLSearchParams(), { replace: true })}>{t("customer.catalog.resetAll")}</Button>} />
+          )}
+          {data?.fuzzy && data.items.length > 0 && q && (
+            <p className="mb-4 rounded-lg bg-muted px-4 py-3 text-sm" role="status">{t("customer.catalog.fuzzyNotice", { q })}</p>
           )}
           {data && data.items.length > 0 && <ProductGrid items={data.items} className="xl:grid-cols-4" />}
         </div>
       </div>
       <Dialog open={sheet} onOpenChange={setSheet}>
         <SheetContent side="bottom">
-          <DialogTitle>Фильтры</DialogTitle>
+          <DialogTitle>{t("customer.catalog.filters")}</DialogTitle>
           {filters}
-          <Button size="lg" onClick={() => setSheet(false)}>Показать {plural(data?.total ?? 0, "товар", "товара", "товаров")}</Button>
+          <Button size="lg" onClick={() => setSheet(false)}>{t("customer.catalog.showOther", { value: data?.total ?? 0 })}</Button>
         </SheetContent>
       </Dialog>
     </div>
@@ -123,46 +133,49 @@ export default function CatalogPage() {
 
 function Chip({ children, onClear }: { children: React.ReactNode; onClear: () => void }) {
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-muted py-1 pl-3 pr-1 text-sm">
+    <span className="inline-flex items-center gap-1 rounded-full bg-muted py-1 ps-3 pe-1 text-sm">
       {children}
-      <button aria-label="Убрать фильтр" onClick={onClear} className="rounded-full p-1 hover:bg-background"><X className="h-3.5 w-3.5" /></button>
+      <button aria-label={t("customer.catalog.removeFilter")} onClick={onClear} className="rounded-full p-1 hover:bg-background"><X className="h-3.5 w-3.5" /></button>
     </span>
   );
 }
 
 function Filters(props: {
-  categories: { id: string; slug: string; name: string }[]; category: string; brandsAvailable: string[]; brands: string[]; priceBounds: number[];
+  categories: { id: string; slug: string }[]; category: string; brandsAvailable: string[]; brands: string[]; priceBounds: number[];
   minPrice?: number; maxPrice?: number; minRating?: number; inStock: boolean; onSale: boolean;
   set: (k: string, v: string | null, extra?: (p: URLSearchParams) => void) => void; reset: () => void;
 }) {
   const { set } = props;
-  const [min, setMin] = useState(props.minPrice?.toString() ?? "");
-  const [max, setMax] = useState(props.maxPrice?.toString() ?? "");
-  useEffect(() => { setMin(props.minPrice?.toString() ?? ""); setMax(props.maxPrice?.toString() ?? ""); }, [props.minPrice, props.maxPrice]);
+  // Prices in the URL are in shekels; the fields show the display currency
+  const shown = (v?: number) => (v == null ? "" : String(Math.round(convert(v))));
+  const [min, setMin] = useState(shown(props.minPrice));
+  const [max, setMax] = useState(shown(props.maxPrice));
+  useEffect(() => { setMin(shown(props.minPrice)); setMax(shown(props.maxPrice)); }, [props.minPrice, props.maxPrice, displayCurrency()]);
+  const toIls = (v: string) => (v ? String(Math.round(fromDisplay(Number(v)))) : null);
   const priceInvalid = min !== "" && max !== "" && Number(min) > Number(max);
   return (
     <div className="space-y-6 text-sm">
       <div>
-        <p className="mb-2 font-semibold">Категория</p>
+        <p className="mb-2 font-semibold">{t("customer.catalog.category")}</p>
         <div className="flex flex-wrap gap-1.5 lg:flex-col lg:items-stretch lg:gap-0.5">
-          <button onClick={() => set("category", null)} className={cn("rounded-lg px-3 py-1.5 text-left", !props.category ? "bg-ink text-white" : "bg-muted lg:bg-transparent lg:hover:bg-muted")}>Все категории</button>
+          <button onClick={() => set("category", null)} className={cn("rounded-lg px-3 py-1.5 text-start", !props.category ? "bg-ink text-white" : "bg-muted lg:bg-transparent lg:hover:bg-muted")}>{t("customer.catalog.allCategories")}</button>
           {props.categories.map((c) => (
-            <button key={c.id} onClick={() => set("category", c.slug, (p) => p.delete("brand"))} className={cn("rounded-lg px-3 py-1.5 text-left", props.category === c.slug ? "bg-ink text-white" : "bg-muted lg:bg-transparent lg:hover:bg-muted")}>{c.name}</button>
+            <button key={c.id} onClick={() => set("category", c.slug, (p) => p.delete("brand"))} className={cn("rounded-lg px-3 py-1.5 text-start", props.category === c.slug ? "bg-ink text-white" : "bg-muted lg:bg-transparent lg:hover:bg-muted")}>{categoryName(c.slug)}</button>
           ))}
         </div>
       </div>
-      <form onSubmit={(e) => { e.preventDefault(); if (priceInvalid) return; set("min", min || null, (p) => (max ? p.set("max", max) : p.delete("max"))); }}>
-        <p className="mb-2 font-semibold">Цена, ₪</p>
+      <form onSubmit={(e) => { e.preventDefault(); if (priceInvalid) return; set("min", toIls(min), (p) => (max ? p.set("max", toIls(max)!) : p.delete("max"))); }}>
+        <p className="mb-2 font-semibold">{t("customer.catalog.price", { symbol: currencySymbol() })}</p>
         <div className="flex items-center gap-2">
-          <Input inputMode="numeric" aria-label="Минимальная цена" placeholder={`от ${Math.floor(props.priceBounds[0] ?? 0)}`} value={min} onChange={(e) => setMin(e.target.value.replace(/[^\d]/g, ""))} />
+          <Input inputMode="numeric" aria-label={t("customer.catalog.minimumPrice")} placeholder={t("customer.catalog.from2", { floor: Math.floor(convert(props.priceBounds[0] ?? 0)) })} value={min} onChange={(e) => setMin(e.target.value.replace(/[^\d]/g, ""))} />
           <span className="text-muted-foreground">–</span>
-          <Input inputMode="numeric" aria-label="Максимальная цена" placeholder={`до ${Math.ceil(props.priceBounds[1] ?? 0)}`} value={max} onChange={(e) => setMax(e.target.value.replace(/[^\d]/g, ""))} />
+          <Input inputMode="numeric" aria-label={t("customer.catalog.maximumPrice")} placeholder={t("customer.catalog.up2", { ceil: Math.ceil(convert(props.priceBounds[1] ?? 0)) })} value={max} onChange={(e) => setMax(e.target.value.replace(/[^\d]/g, ""))} />
         </div>
-        {priceInvalid && <p className="mt-1 text-xs text-destructive">Минимум больше максимума</p>}
-        <Button type="submit" variant="outline" size="sm" className="mt-2 w-full" disabled={priceInvalid}>Применить</Button>
+        {priceInvalid && <p className="mt-1 text-xs text-destructive">{t("customer.catalog.minimumHigherThanMaximum")}</p>}
+        <Button type="submit" variant="outline" size="sm" className="mt-2 w-full" disabled={priceInvalid}>{t("customer.catalog.apply")}</Button>
       </form>
       <div>
-        <p className="mb-2 font-semibold">Рейтинг</p>
+        <p className="mb-2 font-semibold">{t("customer.catalog.rating")}</p>
         <div className="flex gap-1.5">
           {[4.5, 4, 3].map((r) => (
             <button key={r} onClick={() => set("rating", props.minRating === r ? null : String(r))} className={cn("rounded-lg border px-3 py-1.5", props.minRating === r ? "border-ink bg-ink text-white" : "hover:bg-muted")}>{r}+ ★</button>
@@ -170,13 +183,13 @@ function Filters(props: {
         </div>
       </div>
       <div className="space-y-3">
-        <label className="flex items-center justify-between gap-3"><span className="font-semibold">Только в наличии</span><Switch checked={props.inStock} onCheckedChange={(v) => set("stock", v ? "1" : null)} /></label>
-        <label className="flex items-center justify-between gap-3"><span className="font-semibold">Со скидкой</span><Switch checked={props.onSale} onCheckedChange={(v) => set("onSale", v ? "1" : null)} /></label>
+        <label className="flex items-center justify-between gap-3"><span className="font-semibold">{t("customer.catalog.stockOnly")}</span><Switch checked={props.inStock} onCheckedChange={(v) => set("stock", v ? "1" : null)} /></label>
+        <label className="flex items-center justify-between gap-3"><span className="font-semibold">{t("customer.catalog.sale")}</span><Switch checked={props.onSale} onCheckedChange={(v) => set("onSale", v ? "1" : null)} /></label>
       </div>
       {props.brandsAvailable.length > 0 && (
         <div>
-          <p className="mb-2 font-semibold">Бренд</p>
-          <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+          <p className="mb-2 font-semibold">{t("customer.catalog.brand")}</p>
+          <div className="max-h-56 space-y-2 overflow-y-auto pe-1">
             {props.brandsAvailable.map((b) => {
               const checked = props.brands.includes(b);
               return (
@@ -189,7 +202,7 @@ function Filters(props: {
           </div>
         </div>
       )}
-      <Button variant="ghost" size="sm" className="w-full" onClick={props.reset}>Сбросить фильтры</Button>
+      <Button variant="ghost" size="sm" className="w-full" onClick={props.reset}>{t("customer.catalog.resetFilters")}</Button>
     </div>
   );
 }

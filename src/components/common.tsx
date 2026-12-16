@@ -4,9 +4,11 @@ import { Badge } from "./ui/badge";
 import { Button, type ButtonProps } from "./ui/button";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "./ui/alert-dialog";
 import { Skeleton } from "./ui/skeleton";
-import { cn, discountPct, fmtDate, money, plural } from "@/lib/utils";
+import { cn, discountPct, fmtDate, money } from "@/lib/utils";
 import { RETURN_LABEL, RETURN_TONE, STATUS_LABEL, STATUS_TONE } from "@/lib/orderLogic";
-import type { OrderEvent, OrderStatus, ReturnStatus } from "@/lib/db/schema";
+import type { OrderEvent, OrderStatus, ReturnStatus } from "@/lib/types";
+import { eventText } from "@/lib/messages";
+import { t } from "@/i18n";
 
 export function Logo({ className, inverted }: { className?: string; inverted?: boolean }) {
   return (
@@ -52,7 +54,7 @@ export function Price({ price, original, size = "md", className }: { price: numb
 
 export function Stars({ value, size = 14, className }: { value: number; size?: number; className?: string }) {
   return (
-    <span className={cn("inline-flex items-center gap-0.5", className)} aria-label={`${value} из 5`}>
+    <span className={cn("inline-flex items-center gap-0.5", className)} aria-label={t("common.out5", { value })}>
       {[1, 2, 3, 4, 5].map((i) => (
         <Star key={i} style={{ width: size, height: size }} className={i <= Math.round(value) ? "fill-amber-400 text-amber-400" : "fill-muted text-muted"} />
       ))}
@@ -61,12 +63,12 @@ export function Stars({ value, size = 14, className }: { value: number; size?: n
 }
 
 export function RatingInline({ rating, count }: { rating: number; count: number }) {
-  if (!count) return <span className="text-xs text-muted-foreground">Пока нет отзывов</span>;
+  if (!count) return <span className="text-xs text-muted-foreground">{t("common.noReviewsYet")}</span>;
   return (
     <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
       <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
       <span className="font-medium text-foreground">{rating.toFixed(1)}</span>
-      <span>· {plural(count, "отзыв", "отзыва", "отзывов")}</span>
+      <span>· {t("common.other", { count })}</span>
     </span>
   );
 }
@@ -88,12 +90,11 @@ export function ErrorState({ error, onRetry, className }: { error: Error; onRetr
   return (
     <div role="alert" className={cn("flex flex-col items-center justify-center rounded-xl border border-destructive/30 bg-destructive/5 px-6 py-12 text-center", className)}>
       <AlertTriangle className="mb-3 h-8 w-8 text-destructive" />
-      <p className="font-semibold">Что-то пошло не так</p>
+      <p className="font-semibold">{t("common.somethingWentWrong")}</p>
       <p className="mt-1 max-w-sm text-sm text-muted-foreground">{error.message}</p>
       {onRetry && (
         <Button variant="outline" className="mt-4" onClick={onRetry}>
-          Повторить
-        </Button>
+          {t("common.tryAgain")}</Button>
       )}
     </div>
   );
@@ -116,7 +117,7 @@ export function StatCard({ label, value, hint, delta, icon: Icon, tone = "defaul
 }) {
   const Comp = onClick ? "button" : "div";
   return (
-    <Comp onClick={onClick} className={cn("rounded-xl border bg-card p-4 text-left", onClick && "transition-colors hover:border-foreground/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}>
+    <Comp onClick={onClick} className={cn("rounded-xl border bg-card p-4 text-start", onClick && "transition-colors hover:border-foreground/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring", className)}>
       <div className="flex items-center justify-between gap-2">
         <span className="text-sm text-muted-foreground">{label}</span>
         {Icon && (
@@ -138,7 +139,7 @@ export function StatCard({ label, value, hint, delta, icon: Icon, tone = "defaul
   );
 }
 
-export function ConfirmAction({ trigger, title, description, confirmLabel = "Подтвердить", destructive, onConfirm, children }: {
+export function ConfirmAction({ trigger, title, description, confirmLabel = t("common.confirm"), destructive, onConfirm, children }: {
   trigger: React.ReactNode; title: string; description?: React.ReactNode; confirmLabel?: string; destructive?: boolean; onConfirm: () => void | Promise<unknown>; children?: React.ReactNode;
 }) {
   const [open, setOpen] = React.useState(false);
@@ -153,7 +154,7 @@ export function ConfirmAction({ trigger, title, description, confirmLabel = "П�
         </AlertDialogHeader>
         {children}
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>Отмена</AlertDialogCancel>
+          <AlertDialogCancel disabled={busy}>{t("common.cancel")}</AlertDialogCancel>
           <AlertDialogAction
             className={destructive ? "bg-destructive text-destructive-foreground hover:bg-destructive/90" : undefined}
             disabled={busy}
@@ -168,7 +169,7 @@ export function ConfirmAction({ trigger, title, description, confirmLabel = "П�
               }
             }}
           >
-            {busy && <span className="mr-2 size-4 animate-spin rounded-full border-2 border-current border-t-transparent" />}
+            {busy && <span className="me-2 size-4 animate-spin rounded-full border-2 border-current border-t-transparent" />}
             {confirmLabel}
           </AlertDialogAction>
         </AlertDialogFooter>
@@ -181,11 +182,11 @@ export function QtyStepper({ value, min = 1, max, onChange, disabled, size = "md
   const btn = size === "sm" ? "h-8 w-8" : "h-10 w-10";
   return (
     <div className="inline-flex items-center rounded-lg border bg-background">
-      <button type="button" aria-label="Уменьшить количество" className={cn(btn, "flex items-center justify-center rounded-l-lg hover:bg-muted disabled:opacity-40")} disabled={disabled || value <= min} onClick={() => onChange(value - 1)}>
+      <button type="button" aria-label={t("common.decreaseQuantity")} className={cn(btn, "flex items-center justify-center rounded-s-lg hover:bg-muted disabled:opacity-40")} disabled={disabled || value <= min} onClick={() => onChange(value - 1)}>
         <Minus className="h-4 w-4" />
       </button>
       <span className="min-w-8 text-center text-sm font-semibold tabular-nums" aria-live="polite">{value}</span>
-      <button type="button" aria-label="Увеличить количество" className={cn(btn, "flex items-center justify-center rounded-r-lg hover:bg-muted disabled:opacity-40")} disabled={disabled || value >= max} onClick={() => onChange(value + 1)}>
+      <button type="button" aria-label={t("common.increaseQuantity")} className={cn(btn, "flex items-center justify-center rounded-e-lg hover:bg-muted disabled:opacity-40")} disabled={disabled || value >= max} onClick={() => onChange(value + 1)}>
         <Plus className="h-4 w-4" />
       </button>
     </div>
@@ -202,12 +203,12 @@ export function Avatar({ name, color, className }: { name: string; color: string
 }
 
 const FLOW_STEPS: { key: OrderStatus; label: string; short: string }[] = [
-  { key: "placed", label: "Оформлен", short: "Заказ" },
-  { key: "confirmed", label: "Подтверждён", short: "Принят" },
-  { key: "packed", label: "Упакован", short: "Собран" },
-  { key: "shipped", label: "В пути", short: "В пути" },
-  { key: "ready", label: "Готов", short: "Готов" },
-  { key: "collected", label: "Получен", short: "Выдан" },
+  { key: "placed", label: t("common.placed"), short: t("common.order") },
+  { key: "confirmed", label: t("common.confirmed"), short: t("common.accepted") },
+  { key: "packed", label: t("common.packed"), short: t("common.packed2") },
+  { key: "shipped", label: t("common.transit"), short: t("common.transit") },
+  { key: "ready", label: t("common.ready"), short: t("common.ready") },
+  { key: "collected", label: t("common.received"), short: t("common.collected") },
 ];
 
 /** Compact horizontal progress for the standard lifecycle. */
@@ -215,7 +216,7 @@ export function OrderProgress({ status }: { status: OrderStatus }) {
   const order = FLOW_STEPS.map((s) => s.key);
   const effective: OrderStatus = ["return_requested", "return_accepted", "return_rejected", "refunded"].includes(status) ? "collected" : status;
   const idx = order.indexOf(effective);
-  if (status === "cancelled") return <p className="text-sm text-muted-foreground">Заказ отменён.</p>;
+  if (status === "cancelled") return <p className="text-sm text-muted-foreground">{t("common.orderCancelled")}</p>;
   return (
     <ol className="grid grid-cols-6 gap-1">
       {FLOW_STEPS.map((s, i) => (
@@ -230,13 +231,13 @@ export function OrderProgress({ status }: { status: OrderStatus }) {
 
 export function EventTimeline({ events }: { events: OrderEvent[] }) {
   return (
-    <ol className="relative space-y-4 border-l pl-5">
+    <ol className="relative space-y-4 border-s ps-5">
       {[...events].reverse().map((e, i) => (
         <li key={e.id} className="relative">
-          <span className={cn("absolute -left-[27px] top-0.5 flex h-4 w-4 items-center justify-center rounded-full border-2 border-background", i === 0 ? "bg-primary" : "bg-muted-foreground/40")}>
+          <span className={cn("absolute -start-[27px] top-0.5 flex h-4 w-4 items-center justify-center rounded-full border-2 border-background", i === 0 ? "bg-primary" : "bg-muted-foreground/40")}>
             {i === 0 && <Check className="h-2.5 w-2.5 text-white" strokeWidth={4} />}
           </span>
-          <p className={cn("text-sm", i === 0 ? "font-semibold" : "font-medium")}>{e.action}</p>
+          <p className={cn("text-sm", i === 0 ? "font-semibold" : "font-medium")}>{eventText(e)}</p>
           <p className="text-xs text-muted-foreground">
             {fmtDate(e.createdAt, true)} · {e.actorName}
           </p>
